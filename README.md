@@ -1,36 +1,64 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 🥊 Faceoff
 
-## Getting Started
+Crowd-judged vote-counting app. Anyone can create a **faceoff** — a subject plus
+two or more competitors with photos — and visitors vote for a favorite. Most
+votes wins. Voting is anonymous and rate-limited to **one vote per 30 seconds
+per faceoff** (enforced server-side, so it can't be bypassed from the client).
 
-First, run the development server:
+Built with **Next.js (App Router) + TypeScript + Tailwind v4 + Framer Motion**
+on **Supabase** (Postgres + Storage). Deploys to **Vercel**.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Features
+
+- Open creation — no login. Subject photo + 2–12 competitors, each with a photo.
+- One vote / 30s per faceoff, enforced in a `SECURITY DEFINER` Postgres RPC.
+- Live tallies (light polling, refresh-on-focus), animated bars, leader crown,
+  confetti on vote, animated cooldown ring.
+- Fully responsive, dark "arena" UI, reduced-motion aware.
+
+## 1. Supabase setup
+
+1. Create a project at [supabase.com](https://supabase.com).
+2. Open **SQL Editor** and run [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql).
+   It creates the tables, the `competitor_vote_counts` view, the `cast_vote` and
+   `create_competition` RPCs, RLS policies, and the public **`photos`** storage
+   bucket (with public-read + anonymous-upload policies).
+3. The migration creates the `photos` bucket automatically. If your project
+   blocks bucket creation via SQL, create it manually: **Storage → New bucket →
+   `photos` → Public**.
+
+## 2. Environment variables
+
+Copy `.env.example` to `.env.local` and fill in values from
+**Project Settings → API**:
+
+```
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-public-key
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Only the anon key is needed — all writes go through `SECURITY DEFINER` RPCs, so
+no service-role secret is ever shipped to the client.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 3. Run locally
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm install
+npm run dev
+```
 
-## Learn More
+Open http://localhost:3000.
 
-To learn more about Next.js, take a look at the following resources:
+## 4. Deploy to Vercel
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. Push this repo to GitHub and import it at [vercel.com/new](https://vercel.com/new).
+2. Add the two `NEXT_PUBLIC_SUPABASE_*` env vars in **Project → Settings →
+   Environment Variables**.
+3. Deploy. No build config changes needed.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## How the rate limit works
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`cast_vote(p_competitor_id, p_device_id)` resolves the competition, rejects with
+`COOLDOWN_ACTIVE:<seconds>` if that `device_id` voted in the same faceoff within
+the last 30s, otherwise inserts the vote and returns the full tally. The browser
+stores an anonymous `device_id` (UUID) in `localStorage` ([lib/device.ts](lib/device.ts)).
