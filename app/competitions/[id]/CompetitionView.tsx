@@ -106,28 +106,32 @@ export default function CompetitionView({
     );
     try {
       const deviceId = getDeviceId();
-      const { data, error } = await supabase.rpc("cast_vote", {
-        p_competitor_id: id,
-        p_device_id: deviceId,
+      const res = await fetch("/api/vote", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ competitorId: id, deviceId }),
       });
-      if (error) throw error;
-      if (data) applyCounts(data as VoteCount[]);
+      const json = await res.json();
+
+      if (res.status === 429) {
+        const secs = json.retryAfter ?? 30;
+        await refresh();
+        setCooldownUntil(Date.now() + secs * 1000);
+        setNow(Date.now());
+        setToast(`Hold on — you can vote again in ${secs}s.`);
+        return;
+      }
+      if (!res.ok) throw new Error(json.error ?? "VOTE_FAILED");
+
+      if (json.counts) applyCounts(json.counts as VoteCount[]);
       setLastVoted(id);
       burst(btn);
       setCooldownUntil(Date.now() + 30_000);
       setNow(Date.now());
-    } catch (e) {
+    } catch {
       // rollback optimistic bump
       await refresh();
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes("COOLDOWN_ACTIVE")) {
-        const secs = parseInt(msg.split("COOLDOWN_ACTIVE:")[1] ?? "30", 10) || 30;
-        setCooldownUntil(Date.now() + secs * 1000);
-        setNow(Date.now());
-        setToast(`Hold on — you can vote again in ${secs}s.`);
-      } else {
-        setToast("Could not record your vote. Try again.");
-      }
+      setToast("Could not record your vote. Try again.");
     } finally {
       setPending(null);
     }

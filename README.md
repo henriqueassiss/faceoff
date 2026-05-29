@@ -58,7 +58,11 @@ Open http://localhost:3000.
 
 ## How the rate limit works
 
-`cast_vote(p_competitor_id, p_device_id)` resolves the competition, rejects with
-`COOLDOWN_ACTIVE:<seconds>` if that `device_id` voted in the same faceoff within
-the last 30s, otherwise inserts the vote and returns the full tally. The browser
-stores an anonymous `device_id` (UUID) in `localStorage` ([lib/device.ts](lib/device.ts)).
+Votes go through the server route [`/api/vote`](app/api/vote/route.ts), which
+reads the client IP from `x-forwarded-for` (Vercel-set) and calls
+`cast_vote(p_competitor_id, p_device_id, p_ip)`. The RPC rejects with
+`COOLDOWN_ACTIVE:<seconds>` if **either** the `device_id` **or** the `ip` voted
+in the same faceoff within the last 30s, otherwise inserts and returns the full
+tally. The browser stores an anonymous `device_id` (UUID) in `localStorage`
+([lib/device.ts](lib/device.ts)); the IP is resolved server-side so clearing
+localStorage still hits the per-IP limit.

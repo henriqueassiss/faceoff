@@ -26,11 +26,14 @@ create table if not exists public.votes (
   competition_id uuid not null references public.competitions(id) on delete cascade,
   competitor_id uuid not null references public.competitors(id) on delete cascade,
   device_id text not null check (char_length(device_id) between 8 and 100),
+  ip text,
   created_at timestamptz not null default now()
 );
 
 create index if not exists votes_comp_device_time_idx
   on public.votes (competition_id, device_id, created_at desc);
+create index if not exists votes_comp_ip_time_idx
+  on public.votes (competition_id, ip, created_at desc);
 create index if not exists votes_competitor_idx
   on public.votes (competitor_id);
 create index if not exists competitors_competition_idx
@@ -126,9 +129,13 @@ $$;
 -- Enforces one vote per 30s per (device_id, competition). Returns the
 -- competition's full tally so the client can refresh without a second call.
 
+-- Rate limit = once per 30s per competition, keyed on EITHER device_id OR ip.
+-- IP is resolved server-side (Next.js route reads x-forwarded-for) so it can't
+-- be spoofed from the browser; clearing localStorage still hits the IP limit.
 create or replace function public.cast_vote(
   p_competitor_id uuid,
-  p_device_id text
+  p_device_id text,
+  p_ip text default null
 )
 returns table (competitor_id uuid, votes int)
 language plpgsql
@@ -155,15 +162,18 @@ begin
   select max(v.created_at) into v_last
   from public.votes v
   where v.competition_id = v_competition_id
-    and v.device_id = p_device_id;
+    and (
+      v.device_id = p_device_id
+      or (p_ip is not null and v.ip = p_ip)
+    );
 
   if v_last is not null and v_last > now() - interval '30 seconds' then
     v_wait := ceil(extract(epoch from (v_last + interval '30 seconds' - now())))::int;
     raise exception 'COOLDOWN_ACTIVE:%', greatest(v_wait, 1);
   end if;
 
-  insert into public.votes (competition_id, competitor_id, device_id)
-  values (v_competition_id, p_competitor_id, p_device_id);
+  insert into public.votes (competition_id, competitor_id, device_id, ip)
+  values (v_competition_id, p_competitor_id, p_device_id, nullif(btrim(coalesce(p_ip, '')), ''));
 
   return query
     select vc.competitor_id, vc.votes
@@ -174,7 +184,7 @@ $$;
 
 -- Allow anon + authenticated roles to execute the RPCs.
 grant execute on function public.create_competition(text, text, text, jsonb) to anon, authenticated;
-grant execute on function public.cast_vote(uuid, text) to anon, authenticated;
+grant execute on function public.cast_vote(uuid, text, text) to anon, authenticated;
 
 -- ---------- Storage: public 'photos' bucket ----------
 
