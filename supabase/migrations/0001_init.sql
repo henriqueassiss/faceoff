@@ -129,9 +129,9 @@ $$;
 -- Enforces one vote per 30s per (device_id, competition). Returns the
 -- competition's full tally so the client can refresh without a second call.
 
--- Rate limit = once per 30s per competition, keyed on EITHER device_id OR ip.
--- IP is resolved server-side (Next.js route reads x-forwarded-for) so it can't
--- be spoofed from the browser; clearing localStorage still hits the IP limit.
+-- One vote per IP per competition (permanent, no time window).
+-- IP resolved server-side (Next.js route reads x-forwarded-for) so it can't be
+-- spoofed from the browser. Falls back to device_id when IP unknown.
 create or replace function public.cast_vote(
   p_competitor_id uuid,
   p_device_id text,
@@ -144,8 +144,8 @@ set search_path = public
 as $$
 declare
   v_competition_id uuid;
-  v_last timestamptz;
-  v_wait int;
+  v_ip text := nullif(btrim(coalesce(p_ip, '')), '');
+  v_exists boolean;
 begin
   if p_device_id is null or char_length(btrim(p_device_id)) < 8 then
     raise exception 'DEVICE_INVALID';
@@ -159,17 +159,17 @@ begin
     raise exception 'COMPETITOR_NOT_FOUND';
   end if;
 
-  select max(v.created_at) into v_last
-  from public.votes v
-  where v.competition_id = v_competition_id
-    and (
-      v.device_id = p_device_id
-      or (p_ip is not null and v.ip = p_ip)
-    );
+  select exists (
+    select 1 from public.votes v
+    where v.competition_id = v_competition_id
+      and (
+        (v_ip is not null and v.ip = v_ip)
+        or (v_ip is null and v.device_id = p_device_id)
+      )
+  ) into v_exists;
 
-  if v_last is not null and v_last > now() - interval '30 seconds' then
-    v_wait := ceil(extract(epoch from (v_last + interval '30 seconds' - now())))::int;
-    raise exception 'COOLDOWN_ACTIVE:%', greatest(v_wait, 1);
+  if v_exists then
+    raise exception 'ALREADY_VOTED';
   end if;
 
   insert into public.votes (competition_id, competitor_id, device_id, ip)

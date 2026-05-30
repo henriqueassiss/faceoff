@@ -60,9 +60,10 @@ Open http://localhost:3000.
 
 Votes go through the server route [`/api/vote`](app/api/vote/route.ts), which
 reads the client IP from `x-forwarded-for` (Vercel-set) and calls
-`cast_vote(p_competitor_id, p_device_id, p_ip)`. The RPC rejects with
-`COOLDOWN_ACTIVE:<seconds>` if **either** the `device_id` **or** the `ip` voted
-in the same faceoff within the last 30s, otherwise inserts and returns the full
-tally. The browser stores an anonymous `device_id` (UUID) in `localStorage`
-([lib/device.ts](lib/device.ts)); the IP is resolved server-side so clearing
-localStorage still hits the per-IP limit.
+`cast_vote(p_competitor_id, p_device_id, p_ip)`. The RPC enforces **one vote per
+IP per faceoff** (permanent, no time window): it rejects with `ALREADY_VOTED`
+(HTTP 409) if that `ip` already voted in the faceoff, otherwise inserts and
+returns the full tally. When the IP is unknown it falls back to the
+`device_id`. The IP is resolved server-side so it can't be spoofed from the
+browser. The `device_id` (UUID in `localStorage`, [lib/device.ts](lib/device.ts))
+is still sent as the fallback key.

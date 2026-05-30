@@ -6,7 +6,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import confetti from "canvas-confetti";
 import { createClient } from "@/lib/supabase/client";
 import { getDeviceId } from "@/lib/device";
-import CooldownRing from "@/components/CooldownRing";
 import type { Competition, CompetitorWithVotes, VoteCount } from "@/lib/types";
 
 const ACCENTS = [
@@ -28,25 +27,14 @@ export default function CompetitionView({
   const supabase = useMemo(() => createClient(), []);
   const [competitors, setCompetitors] =
     useState<CompetitorWithVotes[]>(initialCompetitors);
-  const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const [hasVoted, setHasVoted] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [lastVoted, setLastVoted] = useState<string | null>(null);
 
   const total = competitors.reduce((s, c) => s + c.votes, 0);
   const max = competitors.reduce((m, c) => Math.max(m, c.votes), 0);
-  const remaining = cooldownUntil
-    ? Math.max(0, Math.ceil((cooldownUntil - now) / 1000))
-    : 0;
-  const onCooldown = remaining > 0;
-
-  // tick during cooldown
-  useEffect(() => {
-    if (!cooldownUntil) return;
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, [cooldownUntil]);
+  const locked = hasVoted || pending !== null;
 
   const applyCounts = useCallback((counts: VoteCount[]) => {
     const byId = new Map(counts.map((c) => [c.competitor_id, c.votes]));
@@ -98,7 +86,7 @@ export default function CompetitionView({
   }
 
   async function vote(id: string, btn: HTMLElement | null) {
-    if (onCooldown || pending) return;
+    if (locked) return;
     setPending(id);
     // optimistic bump
     setCompetitors((prev) =>
@@ -113,21 +101,18 @@ export default function CompetitionView({
       });
       const json = await res.json();
 
-      if (res.status === 429) {
-        const secs = json.retryAfter ?? 30;
+      if (res.status === 409) {
         await refresh();
-        setCooldownUntil(Date.now() + secs * 1000);
-        setNow(Date.now());
-        setToast(`Hold on — you can vote again in ${secs}s.`);
+        setHasVoted(true);
+        setToast("This network already voted in this faceoff.");
         return;
       }
       if (!res.ok) throw new Error(json.error ?? "VOTE_FAILED");
 
       if (json.counts) applyCounts(json.counts as VoteCount[]);
       setLastVoted(id);
+      setHasVoted(true);
       burst(btn);
-      setCooldownUntil(Date.now() + 30_000);
-      setNow(Date.now());
     } catch {
       // rollback optimistic bump
       await refresh();
@@ -180,19 +165,19 @@ export default function CompetitionView({
         </div>
       </motion.section>
 
-      {/* Cooldown banner */}
+      {/* Voted banner */}
       <AnimatePresence>
-        {onCooldown && (
+        {hasVoted && (
           <motion.div
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             className="glass flex items-center gap-3 rounded-2xl px-4 py-3"
           >
-            <CooldownRing remaining={remaining} />
+            <span className="text-2xl">🎉</span>
             <div className="text-sm">
-              <p className="font-semibold">Vote recorded 🎉</p>
-              <p className="text-muted">Next vote unlocks in {remaining}s.</p>
+              <p className="font-semibold">Vote recorded</p>
+              <p className="text-muted">One vote per network — thanks for voting.</p>
             </div>
           </motion.div>
         )}
@@ -278,15 +263,19 @@ export default function CompetitionView({
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.96 }}
-                disabled={onCooldown || pending !== null}
+                disabled={locked}
                 onClick={(e) => vote(c.id, e.currentTarget)}
                 className={`mt-4 w-full rounded-2xl py-3 text-sm font-bold transition-all ${
-                  onCooldown
+                  hasVoted
                     ? "cursor-not-allowed bg-white/5 text-muted"
                     : `bg-gradient-to-r ${accent} text-white shadow-lg hover:brightness-110`
                 } ${pending === c.id ? "opacity-70" : ""}`}
               >
-                {onCooldown ? `Locked · ${remaining}s` : `Vote for ${c.name}`}
+                {hasVoted
+                  ? lastVoted === c.id
+                    ? "Voted ✓"
+                    : "Locked"
+                  : `Vote for ${c.name}`}
               </motion.button>
             </motion.article>
           );

@@ -35,12 +35,8 @@ export async function POST(req: Request) {
 
   if (error) {
     const msg = error.message || "VOTE_FAILED";
-    if (msg.includes("COOLDOWN_ACTIVE")) {
-      const secs = parseInt(msg.split("COOLDOWN_ACTIVE:")[1] ?? "30", 10) || 30;
-      return NextResponse.json(
-        { error: "COOLDOWN_ACTIVE", retryAfter: secs },
-        { status: 429 },
-      );
+    if (msg.includes("ALREADY_VOTED")) {
+      return NextResponse.json({ error: "ALREADY_VOTED" }, { status: 409 });
     }
     return NextResponse.json({ error: msg }, { status: 400 });
   }
